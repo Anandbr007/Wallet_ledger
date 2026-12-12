@@ -1,0 +1,17 @@
+\set amt 1000
+BEGIN;
+-- lock both rows in ascending account_id order (4 then 5)
+SELECT balance AS bal FROM accounts WHERE id = 4 FOR UPDATE \gset
+SELECT id FROM accounts WHERE id = 5 FOR UPDATE;
+\if :bal >= :amt
+  SELECT pg_sleep(0.01);
+  INSERT INTO transfers (type,status,amount,from_account_id,to_account_id,initiated_by)
+    VALUES ('PEER','COMPLETED',:amt,4,5,2) RETURNING id AS tid \gset
+  INSERT INTO ledger_entries (transfer_id,account_id,direction,amount)
+    VALUES (:tid,4,'D',:amt),(:tid,5,'C',:amt);
+  UPDATE accounts SET balance = balance - :amt WHERE id = 4;
+  UPDATE accounts SET balance = balance + :amt WHERE id = 5;
+  COMMIT;
+\else
+  ROLLBACK;
+\endif

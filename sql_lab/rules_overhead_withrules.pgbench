@@ -1,0 +1,18 @@
+\set src random(4, 2003)
+\set dst (:src - 3) % 2000 + 4
+\set lo least(:src, :dst)
+\set hi greatest(:src, :dst)
+\set amt random(100, 5000)
+BEGIN;
+SELECT balance AS bal FROM accounts WHERE id = :lo FOR UPDATE \gset
+SELECT id FROM accounts WHERE id = :hi FOR UPDATE;
+SELECT balance AS sbal FROM accounts WHERE id = :src \gset
+SELECT count(*) AS velocity FROM transfers WHERE from_account_id = :src AND type IN ('PEER','WITHDRAWAL') AND created_at >= now() - make_interval(mins => 10) \gset
+SELECT count(DISTINCT x) AS fanout FROM (SELECT to_account_id x FROM transfers WHERE from_account_id = :src AND type='PEER' AND created_at >= now() - make_interval(mins => 60) UNION ALL SELECT :dst) s \gset
+SELECT EXISTS (SELECT 1 FROM transfers WHERE from_account_id = :src AND to_account_id = :dst AND status='COMPLETED' AND type='PEER') AS known \gset
+INSERT INTO transfers (type,status,amount,from_account_id,to_account_id,initiated_by)
+  VALUES ('PEER','COMPLETED',:amt,:src,:dst,2) RETURNING id AS tid \gset
+INSERT INTO ledger_entries (transfer_id,account_id,direction,amount) VALUES (:tid,:src,'D',:amt),(:tid,:dst,'C',:amt);
+UPDATE accounts SET balance = balance - :amt WHERE id = :src;
+UPDATE accounts SET balance = balance + :amt WHERE id = :dst;
+COMMIT;
