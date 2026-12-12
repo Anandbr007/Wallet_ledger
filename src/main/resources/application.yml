@@ -1,0 +1,52 @@
+spring:
+  application.name: wallet-ledger
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:20}
+      connection-timeout: 60000
+  flyway:
+    enabled: true            # applies db/migration/V*.sql on start-up
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    deserialization:
+      fail-on-unknown-properties: true     # extra keys in a request body are a 400, not silently ignored
+      accept-float-as-int: false           # 10.5 is not a valid amount
+    mapper:
+      allow-coercion-of-scalars: false     # "100" is not a valid amount either
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: 8000
+
+app:
+  admin-token: ${ADMIN_TOKEN}
+  withdrawal-fee-paise: ${WITHDRAWAL_FEE_PAISE:0}
+  llm:
+    provider: ${LLM_PROVIDER:none}          # none | openai_compat
+    base-url: ${LLM_BASE_URL:}
+    api-key: ${LLM_API_KEY:}
+    model: ${LLM_MODEL:}
+  scheduler:
+    enabled: ${SCHEDULER_ENABLED:false}     # true only in the worker container
+    cron: ${RECON_CRON:0 30 20 * * *}       # 20:30 UTC = 02:00 IST
+    run-on-start: ${WORKER_RUN_ON_START:false}
+
+---
+# `worker` profile: no web server, runs the nightly job
+spring:
+  config.activate.on-profile: worker
+  main.web-application-type: none
+app.scheduler.enabled: true
+
+---
+# `seed` profile: run src/main/resources/seed/seed.sql once, then exit
+spring:
+  config.activate.on-profile: seed
+  main.web-application-type: none
+seed:
+  users: ${SEED_USERS:1000}
+  transfers: ${SEED_TRANSFERS:100000}
