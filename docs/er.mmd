@@ -1,0 +1,105 @@
+erDiagram
+    users ||--o{ accounts : "owns (USER_WALLET only)"
+    users ||--o{ transfers : "initiates"
+    users ||--o{ idempotency_keys : "scopes"
+    accounts ||--o{ ledger_entries : "debited / credited by"
+    accounts ||--o{ transfers : "from_account_id"
+    accounts ||--o{ transfers : "to_account_id"
+    transfers ||--o{ ledger_entries : "2+ lines (0 while HELD)"
+    transfers |o--o| transfers : "reversed by (REVERSAL)"
+    transfers ||--o{ transfer_status_audit : "status history"
+    transfers ||--o{ risk_flags : "rules that fired"
+    reconciliation_runs ||--o{ reconciliation_issues : "found"
+
+    users {
+        bigint id PK
+        text name
+        text email UK
+        text phone UK
+        text kyc_status
+        timestamptz created_at
+    }
+    accounts {
+        bigint id PK
+        text kind "USER_WALLET | SYSTEM"
+        bigint user_id FK "null for SYSTEM"
+        text label
+        text system_code UK "CASH_IN | CASH_OUT | FEE_REVENUE"
+        char currency "INR"
+        bigint balance "stored, verified nightly"
+    }
+    transfers {
+        bigint id PK
+        text type "TOPUP PEER WITHDRAWAL FEE REVERSAL"
+        text status "HELD COMPLETED REJECTED REVERSED"
+        bigint amount "paise, greater than 0"
+        bigint from_account_id FK
+        bigint to_account_id FK
+        bigint initiated_by FK
+        bigint reverses_transfer_id FK "unique"
+        text note
+        timestamptz created_at
+    }
+    ledger_entries {
+        bigint id PK
+        bigint transfer_id FK
+        bigint account_id FK
+        char direction "D | C"
+        bigint amount "paise, greater than 0"
+        timestamptz created_at
+    }
+    transfer_status_audit {
+        bigint id PK
+        bigint transfer_id FK
+        text old_status
+        text new_status
+        text changed_by
+        timestamptz changed_at
+    }
+    idempotency_keys {
+        bigint id PK
+        bigint user_id FK
+        uuid key "unique with user_id"
+        char request_hash "sha256"
+        text status
+        int response_code
+        jsonb response_body
+    }
+    risk_rules {
+        bigint id PK
+        text code UK
+        text action "HOLD | FLAG"
+        jsonb params
+        boolean enabled
+    }
+    risk_flags {
+        bigint id PK
+        bigint transfer_id FK
+        text rule_code
+        text action
+        jsonb detail
+        text llm_explanation
+        text llm_label
+    }
+    job_locks {
+        text job_name PK
+        timestamptz last_started_at
+    }
+    reconciliation_runs {
+        bigint id PK
+        timestamptz started_at
+        timestamptz finished_at
+        text status
+        int problems_found
+        int issues_total
+    }
+    reconciliation_issues {
+        bigint id PK
+        bigint run_id FK
+        text check_name
+        text entity_type
+        bigint entity_id
+        bigint expected
+        bigint actual
+        boolean is_root
+    }

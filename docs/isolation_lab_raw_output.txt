@@ -1,0 +1,157 @@
+
+################ CASE 1: READ COMMITTED - does A see B's committed change mid-transaction?
+----- session A -----
+BEGIN;                                              -- default: READ COMMITTED
+SELECT balance FROM accounts WHERE id = 4;          -- (1) first read
+ balance 
+---------
+   50000
+(1 row)
+
+SELECT pg_sleep(2);                                 -- B updates + commits during this sleep
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT balance FROM accounts WHERE id = 4;          -- (2) second read
+ balance 
+---------
+   49000
+(1 row)
+
+COMMIT;
+----- session B -----
+UPDATE accounts SET balance = balance - 1000 WHERE id = 4;   -- autocommit
+
+################ CASE 2: REPEATABLE READ - same steps
+----- session A -----
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT balance FROM accounts WHERE id = 4;          -- (1) first read
+ balance 
+---------
+   50000
+(1 row)
+
+SELECT pg_sleep(2);                                 -- B updates + commits during this sleep
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT balance FROM accounts WHERE id = 4;          -- (2) second read
+ balance 
+---------
+   50000
+(1 row)
+
+COMMIT;
+----- session B -----
+UPDATE accounts SET balance = balance - 1000 WHERE id = 4;   -- autocommit
+
+################ CASE 2b: REPEATABLE READ - A then WRITES the row B changed (why plain RR is not a lock)
+----- session A -----
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT balance FROM accounts WHERE id = 4;          -- snapshot taken here
+ balance 
+---------
+   50000
+(1 row)
+
+SELECT pg_sleep(2);                                 -- B commits an update to the same row
+ pg_sleep 
+----------
+ 
+(1 row)
+
+UPDATE accounts SET balance = balance - 1000 WHERE id = 4;   -- A tries to write the row B changed
+psql:/tmp/c2bA.sql:4: ERROR:  could not serialize access due to concurrent update
+COMMIT;
+----- session B -----
+UPDATE accounts SET balance = balance - 1000 WHERE id = 4;   -- autocommit
+
+################ CASE 3: SERIALIZABLE - write skew: each reads both wallets, each drains a different one
+----- session A -----
+BEGIN ISOLATION LEVEL SERIALIZABLE;
+SELECT sum(balance) AS total_a_sees FROM accounts WHERE id IN (4,5);   -- A reads both wallets
+ total_a_sees 
+--------------
+       100000
+(1 row)
+
+SELECT pg_sleep(2);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+UPDATE accounts SET balance = balance - 50000 WHERE id = 4;            -- ...and writes wallet 4 based on that read
+psql:/tmp/c3A.sql:4: ERROR:  could not serialize access due to read/write dependencies among transactions
+DETAIL:  Reason code: Canceled on identification as a pivot, during write.
+HINT:  The transaction might succeed if retried.
+COMMIT;
+----- session B -----
+BEGIN ISOLATION LEVEL SERIALIZABLE;
+SELECT sum(balance) AS total_b_sees FROM accounts WHERE id IN (4,5);   -- B reads both wallets
+ total_b_sees 
+--------------
+       100000
+(1 row)
+
+UPDATE accounts SET balance = balance - 50000 WHERE id = 5;            -- ...and writes wallet 5 based on that read
+COMMIT;
+
+################ CASE 4: REPEATABLE READ with a JOIN across two tables
+----- session A -----
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+SELECT a.id, a.balance, u.name FROM accounts a JOIN users u ON u.id = a.user_id WHERE a.id = 4;   -- snapshot taken here (join of 2 tables)
+ id | balance | name 
+----+---------+------
+  4 |   50000 | Asha
+(1 row)
+
+SELECT pg_sleep(2);                                 -- B commits changes to BOTH tables
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT a.id, a.balance, u.name FROM accounts a JOIN users u ON u.id = a.user_id WHERE a.id = 4;
+ id | balance | name 
+----+---------+------
+  4 |   50000 | Asha
+(1 row)
+
+COMMIT;
+----- session B -----
+BEGIN;
+UPDATE accounts SET balance = balance - 1000 WHERE id = 4;
+UPDATE users SET name = 'Asha (renamed)' WHERE id = 2;
+COMMIT;
+
+################ CASE 4b (gotcha): the REPEATABLE READ snapshot starts at the first query, not at BEGIN
+----- session A -----
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+-- shell sleep (not a query): B commits BEFORE A's first query
+\! sleep 2
+SELECT balance FROM accounts WHERE id = 4;          -- snapshot is taken only now, so A sees B's change
+ balance 
+---------
+   49000
+(1 row)
+
+SELECT pg_sleep(1);
+ pg_sleep 
+----------
+ 
+(1 row)
+
+SELECT balance FROM accounts WHERE id = 4;
+ balance 
+---------
+   49000
+(1 row)
+
+COMMIT;
+----- session B -----
+UPDATE accounts SET balance = balance - 1000 WHERE id = 4;   -- autocommit
